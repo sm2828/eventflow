@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { api } from "../lib/api";
+import { api } from "../lib/client";
 
 const TEST_EVENTS_POOL = [
   // User events (valid)
@@ -145,7 +145,7 @@ export function TestEventsButton({ onDone }: { onDone?: () => void }) {
 
       {/* Drop-down log */}
       {open && sent.length > 0 && (
-        <div style={{
+        <div className="send-log" style={{
           position: "absolute",
           top: "calc(100% + 8px)",
           right: 0,

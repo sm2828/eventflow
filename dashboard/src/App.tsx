@@ -9,9 +9,21 @@ import { ChartsBar } from "./components/ChartsBar";
 import { ReplayMode } from "./components/ReplayMode";
 import { TestEventsButton } from "./components/TestEventsButton";
 import { useEvents, useMetrics, useCharts } from "./hooks/useEvents";
+import { demoMode } from "./lib/client";
 import { Event, connect, signOut } from "./lib/api";
 
 const globalStyles = `
+  @media (max-width: 730px) {
+    nav { flex-wrap: wrap; height: auto !important; padding: 10px 14px !important; gap: 10px; }
+    nav > div { width: 100%; justify-content: space-between; }
+    nav .brand-tag { display: none; }
+    nav .send-log { left: 0; right: auto !important; }
+    nav button { padding-inline: 8px !important; }
+    main { padding: 16px 12px !important; }
+  }
+  @media (max-width: 380px) {
+    nav .demo-tag { position: absolute; left: 50%; top: 100%; transform: translateX(-50%); }
+  }
   @keyframes pulse {
     0%, 100% { opacity: 1; }
     50% { opacity: 0.3; }
@@ -33,7 +45,7 @@ export default function App() {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState("");
 
-  if (connected) return <Dashboard />;
+  if (demoMode || connected) return <Dashboard />;
 
   async function login(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -73,12 +85,28 @@ export default function App() {
           background: "#238636", color: "white", padding: 12, border: 0, borderRadius: 6,
           fontWeight: 600, cursor: pending ? "wait" : "pointer",
         }}>{pending ? "Connecting…" : "Connect"}</button>
+        <div style={{ display: "flex", alignItems: "center", gap: 12, color: "#8b949e", fontSize: 12 }}>
+          <span style={{ height: 1, background: "#30363d", flex: 1 }} />or
+          <span style={{ height: 1, background: "#30363d", flex: 1 }} />
+        </div>
+        <a href="?demo=true" style={{
+          display: "block", textAlign: "center", textDecoration: "none", fontSize: 14,
+          color: "#79c0ff", background: "#122035", border: "1px solid #305a86",
+          borderRadius: 6, fontWeight: 600, padding: 12,
+        }}>▶ Explore Demo Mode</a>
+        <p style={{ color: "#8b949e", textAlign: "center", fontSize: 13, lineHeight: 1.5 }}>
+          Try simulated events in your browser. No API key required.
+        </p>
       </form>
     </main>
   );
 }
 
 function SignOut() {
+  if (demoMode) return <a href={window.location.pathname} style={{
+    fontSize: 13, fontWeight: 600, color: "#e1e4e8", textDecoration: "none",
+    padding: "6px 12px", borderRadius: 6, border: "1px solid #30363d",
+  }}>Exit Demo</a>;
   return <button onClick={signOut} style={{
     padding: "6px 12px", borderRadius: 6, color: "#c9d1d9", background: "#161b22",
     border: "1px solid #30363d", cursor: "pointer", whiteSpace: "nowrap",
@@ -101,12 +129,20 @@ function Dashboard() {
       autoRefresh: mode === "live" && autoRefresh,
     });
 
-  const { metrics, loading: metricsLoading } = useMetrics(mode === "live" && autoRefresh);
-  const { data: chartData, loading: chartLoading } = useCharts(chartWindow, mode === "live" && autoRefresh);
+  const { metrics, loading: metricsLoading, refresh: refreshMetrics } = useMetrics(mode === "live" && autoRefresh);
+  const { data: chartData, loading: chartLoading, refresh: refreshCharts } = useCharts(chartWindow, mode === "live" && autoRefresh);
 
   useEffect(() => {
     if (!loading) setLastRefreshed(new Date());
   }, [loading, events]);
+
+  const refreshAll = () => {
+    refresh();
+    if (demoMode) {
+      refreshMetrics();
+      refreshCharts();
+    }
+  };
 
   const handleRetry = async (id: string) => {
     try { await retry(id); } catch (e) { console.error("Retry failed:", e); }
@@ -162,7 +198,7 @@ function Dashboard() {
             <ModeToggle mode={mode} onChange={setMode} />
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
-            <TestEventsButton onDone={refresh} />
+            <TestEventsButton onDone={refreshAll} />
             <SignOut />
           </div>
         </nav>
@@ -173,7 +209,9 @@ function Dashboard() {
               Event Stream
             </h1>
             <p style={{ fontSize: 14, color: "#8b949e" }}>
-              Events for the connected API key.
+              {demoMode
+                ? "Simulated events run only in this tab. Send a batch or retry a failed event. Refresh to reset."
+                : "Events for the connected API key."}
             </p>
           </div>
 
@@ -199,7 +237,7 @@ function Dashboard() {
                 type={typeFilter}
                 onStatusChange={(s) => { setStatusFilter(s); goToPage(1); }}
                 onTypeChange={(t) => { setTypeFilter(t); goToPage(1); }}
-                onRefresh={refresh}
+                onRefresh={refreshAll}
                 lastRefreshed={lastRefreshed}
                 autoRefresh={autoRefresh}
                 onAutoRefreshChange={setAutoRefresh}
@@ -260,11 +298,12 @@ function Logo() {
       <span style={{ fontWeight: 700, fontSize: 16, color: "#e1e4e8" }}>
         EventFlow
       </span>
-      <span style={{
-        fontSize: 11, color: "#8b949e", background: "#21262d",
+      <span className={demoMode ? "demo-tag" : "brand-tag"} style={{
+        fontSize: 11, whiteSpace: "nowrap", color: demoMode ? "#e3b341" : "#8b949e",
+        background: demoMode ? "#332813" : "#21262d",
         padding: "2px 8px", borderRadius: 20,
       }}>
-        Dashboard
+        {demoMode ? "● Demo Mode" : "Dashboard"}
       </span>
     </div>
   );

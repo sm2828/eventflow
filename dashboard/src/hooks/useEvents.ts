@@ -1,8 +1,9 @@
 // dashboard/src/hooks/useEvents.ts
 import { useState, useEffect, useCallback, useRef } from "react";
-import { api, Event, EventListResponse, Metrics, ChartData } from "../lib/api";
+import { api, demoMode } from "../lib/client";
+import { Event, EventListResponse, Metrics, ChartData } from "../lib/api";
 
-const POLL_INTERVAL_MS = 5000;
+const POLL_INTERVAL_MS = demoMode ? 500 : 5000;
 
 interface UseEventsState {
   events: Event[];
@@ -151,7 +152,7 @@ export function useCharts(windowMinutes: number, autoRefresh = true) {
     setLoading(true);
     fetch();
     if (!autoRefresh) return;
-    const interval = setInterval(fetch, 30_000); // charts refresh every 30s
+    const interval = setInterval(fetch, demoMode ? 1000 : 30_000); // charts refresh every 30s
     return () => clearInterval(interval);
   }, [fetch, autoRefresh]);
 

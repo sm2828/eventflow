@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from "react";
-import { Event, TimelineData, ReplayChain, api } from "../lib/api";
+import { Event, TimelineData, ReplayChain } from "../lib/api";
+import { api, demoMode } from "../lib/client";
 import { StatusBadge } from "./StatusBadge";
 import { EventTimeline } from "./EventTimeline";
 
@@ -26,7 +27,18 @@ const value: React.CSSProperties = {
 
 type Tab = "details" | "timeline" | "replays";
 
-export function EventDetail({ event, onClose, onRetry, onReplay }: Props) {
+export function EventDetail({ event: selected, onClose, onRetry, onReplay }: Props) {
+  const [snapshot, setSnapshot] = useState<Event | null>(null);
+  const event = demoMode && snapshot && snapshot.id === selected?.id ? snapshot : selected;
+
+  useEffect(() => {
+    if (!demoMode || !selected) return;
+    const update = () => api.events.get(selected.id).then(setSnapshot).catch(onClose);
+    void update();
+    const timer = setInterval(update, 500);
+    return () => clearInterval(timer);
+  }, [selected?.id]);
+
   const [tab, setTab] = useState<Tab>("details");
   const [timeline, setTimeline] = useState<TimelineData | null>(null);
   const [timelineLoading, setTimelineLoading] = useState(false);
@@ -48,14 +60,20 @@ export function EventDetail({ event, onClose, onRetry, onReplay }: Props) {
     api.events.timeline(event.id)
       .then(setTimeline)
       .finally(() => setTimelineLoading(false));
-  }, [event?.id, tab]);
+  }, [event?.id, tab, demoMode && event?.updatedAt]);
 
   useEffect(() => {
     if (!event || tab !== "replays") return;
     setReplayLoading(true);
-    api.events.replayChain(event.id)
+    const update = () => api.events.replayChain(event.id)
       .then(setReplayChain)
+      .catch(() => setReplayChain(null))
       .finally(() => setReplayLoading(false));
+    void update();
+    if (demoMode) {
+      const timer = setInterval(update, 500);
+      return () => clearInterval(timer);
+    }
   }, [event?.id, tab]);
 
   const handleReplay = async () => {
@@ -89,7 +107,7 @@ export function EventDetail({ event, onClose, onRetry, onReplay }: Props) {
 
       <div style={{
         position: "fixed", top: 0, right: 0, bottom: 0,
-        width: 520, background: "#0d1117",
+        width: "min(520px, 100%)", background: "#0d1117",
         border: "1px solid #30363d", zIndex: 50,
         overflowY: "auto", padding: 24,
         boxShadow: "-8px 0 32px rgba(0,0,0,0.4)",
