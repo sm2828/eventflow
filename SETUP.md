@@ -3,7 +3,7 @@
 ## Prerequisites
 
 - Docker Desktop (Mac/Windows) or Docker Engine + Compose plugin (Linux)
-- `curl` for testing
+- `openssl` for local secrets and `curl` for testing
 - That's it — no Node.js needed locally
 
 ---
@@ -20,10 +20,12 @@ cd eventflow
 ## Step 2 — Create your .env file
 
 ```bash
-cp .env.example .env
+sh scripts/init-env.sh
 ```
 
-The defaults work out of the box for local development. No changes needed.
+This generates independent secrets with private file permissions and preserves existing files. The API requires random keys of 32–256 URL-safe characters. Use `openssl rand -hex 32` for each additional key. Separate keys with commas and no spaces.
+
+If you have existing data, follow [Upgrading an existing database](#upgrading-an-existing-database) before starting the new API.
 
 ---
 
@@ -36,7 +38,7 @@ docker compose up --build
 This will:
 1. Pull PostgreSQL and Redis images
 2. Build the API, Worker, and Dashboard images (~2-3 minutes first time)
-3. Run `prisma db push` to create the database schema
+3. Run `prisma migrate deploy` to create the database schema
 4. Start all 5 services
 
 Leave this terminal running so you can watch the logs. Open a second terminal for the commands below.
@@ -63,9 +65,7 @@ If you see `"degraded"`, wait another 10 seconds and try again — PostgreSQL ta
 ## Step 5 — Send your first event
 
 ```bash
-curl -X POST http://localhost:3000/events \
-  -H "Authorization: Bearer dev_key_123" \
-  -H "Content-Type: application/json" \
+sh scripts/local-api.sh /events \
   -d '{"type":"user.signup","payload":{"email":"hello@example.com","userId":"usr_001"}}'
 ```
 
@@ -85,7 +85,7 @@ Expected response:
 
 → **http://localhost:5173**
 
-You should see your event appear within a few seconds. It will cycle through `QUEUED → PROCESSING → SUCCESS`.
+Enter the first API key in `.env`. You should see your event appear within a few seconds. It will cycle through `QUEUED → PROCESSING → SUCCESS`.
 
 The dashboard auto-refreshes every 5 seconds.
 
@@ -94,14 +94,7 @@ The dashboard auto-refreshes every 5 seconds.
 ## Step 7 — Send more test events (optional)
 
 ```bash
-# Send one of each built-in event type
-for TYPE in user.signup user.login order.created order.shipped payment.processed; do
-  curl -s -X POST http://localhost:3000/events \
-    -H "Authorization: Bearer dev_key_123" \
-    -H "Content-Type: application/json" \
-    -d "{\"type\":\"$TYPE\",\"payload\":{\"test\":true,\"ts\":\"$(date -u +%s)\"}}" > /dev/null
-  echo "Sent: $TYPE"
-done
+make test-events
 ```
 
 ---
@@ -109,8 +102,7 @@ done
 ## Step 8 — Check metrics
 
 ```bash
-curl http://localhost:3000/events/metrics \
-  -H "Authorization: Bearer dev_key_123"
+sh scripts/local-api.sh /events/metrics
 ```
 
 ---
@@ -128,12 +120,10 @@ docker compose logs -f api
 docker compose logs -f worker
 
 # List recent events
-curl "http://localhost:3000/events?pageSize=5" \
-  -H "Authorization: Bearer dev_key_123"
+sh scripts/local-api.sh '/events?pageSize=5'
 
 # Retry a failed event (replace ID)
-curl -X POST http://localhost:3000/events/REPLACE_ID/retry \
-  -H "Authorization: Bearer dev_key_123"
+sh scripts/local-api.sh /events/REPLACE_ID/retry -X POST
 
 # Stop everything
 docker compose down
@@ -151,57 +141,47 @@ docker compose down -v
 | Dashboard | http://localhost:5173       |
 | API       | http://localhost:3000       |
 | Health    | http://localhost:3000/health|
-| PostgreSQL| localhost:5432              |
-| Redis     | localhost:6379              |
+| PostgreSQL| Compose network only              |
+| Redis     | Compose network only              |
 
 ---
 
-## API Keys
+## Credentials and deployment
 
-Two keys are pre-configured (set in `.env`):
+- Each bearer token grants read and write access to its own stream, including metrics, replays and retries. Only the SHA-256 identifier is written to event records. Unowned legacy events remain private. The legacy `api_keys` table does not grant access.
+- The dashboard holds the key in memory until sign-out or refresh. Never distribute a production key to demo visitors. Remove any old dashboard key from hosting settings, rebuild the dashboard and invalidate cached bundles.
+- Configure `API_KEYS`, `DATABASE_URL`, and `REDIS_URL` privately on the API host. Use TLS for remote services. Set `CORS_ORIGINS` to exact dashboard origins, comma-separated without trailing slashes. Omit it for same-origin deployments. Set only the public HTTPS `VITE_API_URL` on a separately hosted dashboard.
+- The Render blueprint uses the inline worker. Compose runs a separate worker. The API accepts 300 authenticated requests per minute per key per process by default. Adjust `REQUESTS_PER_MINUTE` as needed. Use an upstream limit for unauthenticated traffic and aggregate limits across replicas.
+- To revoke a key, remove it from `API_KEYS` and restart every API instance. A new key starts an empty stream. The local helper and seed use the first configured key.
 
-| Key            | Use               |
-|----------------|-------------------|
-| `dev_key_123`  | Development / testing |
-| `test_key_456` | Secondary test key    |
+## Upgrading an existing database
 
-Pass as: `Authorization: Bearer dev_key_123`
+1. Stop old API and worker writers and back up the database. Treat previously used tokens as disclosed. Replace them with independent random keys in your secret store. Rotate any exposed database or Redis passwords at the service and update the connection strings. Changing the Compose password alone does not change an existing Postgres role.
+2. For a database created by the previous schema push workflow, use a trusted shell with Node.js and the correct `DATABASE_URL` exported. Run the following from the repository root. The comparison must report no differences. If it reports drift, reconcile it before marking the baseline. A fresh empty database needs only `npm run db:migrate`.
 
-No rate limit is enforced for API requests.
+   ```sh
+   npm ci
+   npx prisma migrate diff --from-schema-datasource prisma/schema.prisma --to-schema-datamodel prisma/schema.prisma --exit-code
+   ```
 
----
+3. Only for an existing matching schema without Prisma migration history, mark the baseline once. Then deploy the credential migration before restarting writers.
 
-## What's Missing — What to Build Next
+   ```sh
+   npx prisma migrate resolve --applied 0_init
+   npm run db:migrate
+   ```
 
-### High priority (needed before sharing with anyone)
+   For Compose with a private database, build the new API image and start Postgres and Redis alone. Replace `npx prisma` in these commands with `docker compose run --rm --no-deps api node_modules/.bin/prisma` and use `migrate deploy` for the last step.
 
-**1. Real API key management**
-Currently keys are hardcoded in `.env`. You need:
-- `POST /api-keys` — create a key, store hashed in DB
-- `DELETE /api-keys/:id` — revoke a key
-- Per-key rate limits read from the `api_keys` table (already in schema)
-- The `authenticate` middleware should query the DB instead of a config Set
+4. The migration hashes existing values in `events.apiKeyId` and `api_keys.key` once. It preserves ownership. To transfer history after rotation, map the previous fingerprint to the new fingerprint only after verifying the owner. Both are `sha256:` followed by the lowercase SHA-256 hex digest of the exact token bytes. Use a parameterized update of `events.apiKeyId` restricted to that previous fingerprint. Never assign all historical events to a shared key. Protect backups and logs that may contain old secrets.
 
-**2. Idempotency keys**
-Right now sending the same event twice creates two records. Add:
-- Accept `Idempotency-Key` header on `POST /events`
-- Check Redis for the key before creating (TTL: 24h)
-- Return the original response if duplicate
+## Security tests
 
-**3. Dashboard auth**
-The dashboard API key is baked in at build time. For anything real:
-- Add a simple login page (username + password → JWT)
-- Or use a read-only API key with no write permissions
-- Or put the dashboard behind a VPN/bastion
+Run `npm run install:all` followed by `npm test`. Set `TEST_DATABASE_URL` to a dedicated, migrated PostgreSQL test database to include ownership tests. The tests substitute a queue stub and clean up their own generated events.
 
-**4. Proper migration workflow**
-We use `prisma db push` which is fine for dev but not for production. You should:
-```bash
-# Create your first real migration
-cd api && npx prisma migrate dev --name init --schema=../prisma/schema.prisma
-# Commit the generated migrations/ folder
-# In prod, CMD runs: prisma migrate deploy
-```
+## What to build next
+
+**Idempotency keys** — Deduplicate repeated submissions per stream. Use a short expiration and return the original response for matching retries.
 
 ### Medium priority (reliability improvements)
 

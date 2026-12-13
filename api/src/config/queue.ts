@@ -15,9 +15,12 @@ function parseRedisUrl(urlStr: string): RedisOptions {
   try {
     u = new URL(urlStr);
   } catch {
-    throw new Error(`REDIS_URL is not a valid URL: ${urlStr}`);
+    throw new Error("Invalid REDIS_URL.");
   }
 
+  if (!["redis:", "rediss:"].includes(u.protocol) || !u.hostname) {
+    throw new Error("REDIS_URL requires redis:// or rediss:// and a host.");
+  }
   const isTLS = u.protocol === "rediss:";
 
   return {

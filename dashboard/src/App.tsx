@@ -9,7 +9,7 @@ import { ChartsBar } from "./components/ChartsBar";
 import { ReplayMode } from "./components/ReplayMode";
 import { TestEventsButton } from "./components/TestEventsButton";
 import { useEvents, useMetrics, useCharts } from "./hooks/useEvents";
-import { Event } from "./lib/api";
+import { Event, connect, signOut } from "./lib/api";
 
 const globalStyles = `
   @keyframes pulse {
@@ -29,6 +29,63 @@ const globalStyles = `
 type DashboardMode = "live" | "replay";
 
 export default function App() {
+  const [connected, setConnected] = useState(false);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+
+  if (connected) return <Dashboard />;
+
+  async function login(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const input = e.currentTarget.elements.namedItem("token") as HTMLInputElement;
+    setPending(true);
+    setError("");
+    try {
+      await connect(input.value.trim());
+      setConnected(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not connect.");
+    } finally {
+      input.value = "";
+      setPending(false);
+    }
+  }
+
+  return (
+    <main style={{ minHeight: "100vh", display: "grid", placeItems: "center", padding: 20 }}>
+      <form method="post" onSubmit={login} style={{
+        width: "100%", maxWidth: 408, padding: 28, background: "#0d1117",
+        border: "1px solid #30363d", borderRadius: 12, display: "grid", gap: 16,
+      }}>
+        <Logo />
+        <h1 style={{ fontSize: 21, marginTop: 10 }}>Connect to your event stream</h1>
+        <p style={{ color: "#8b949e", lineHeight: 1.5, fontSize: 14 }}>
+          Enter your API key to view and manage its events. Refreshing this page signs you out.
+        </p>
+        <label htmlFor="token" style={{ fontSize: 14 }}>API key</label>
+        <input type="password" id="token" name="token" required autoComplete="off"
+          spellCheck={false} disabled={pending} style={{
+            background: "#161b22", border: "1px solid #30363d", color: "#e1e4e8",
+            borderRadius: 6, padding: 12, width: "100%", fontSize: 16,
+          }} />
+        {error && <p role="alert" style={{ color: "#f85149", fontSize: 14 }}>{error}</p>}
+        <button disabled={pending} style={{
+          background: "#238636", color: "white", padding: 12, border: 0, borderRadius: 6,
+          fontWeight: 600, cursor: pending ? "wait" : "pointer",
+        }}>{pending ? "Connecting…" : "Connect"}</button>
+      </form>
+    </main>
+  );
+}
+
+function SignOut() {
+  return <button onClick={signOut} style={{
+    padding: "6px 12px", borderRadius: 6, color: "#c9d1d9", background: "#161b22",
+    border: "1px solid #30363d", cursor: "pointer", whiteSpace: "nowrap",
+  }}>Sign out</button>;
+}
+
+function Dashboard() {
   const [mode, setMode] = useState<DashboardMode>("live");
   const [statusFilter, setStatusFilter] = useState("");
   const [typeFilter, setTypeFilter] = useState("");
@@ -36,7 +93,6 @@ export default function App() {
   const [lastRefreshed, setLastRefreshed] = useState<Date | null>(null);
   const [chartWindow, setChartWindow] = useState(60);
   const [autoRefresh, setAutoRefresh] = useState(true);
-  const [showStartupNotice, setShowStartupNotice] = useState(true);
 
   const { events, total, page, pageSize, loading, error, goToPage, retry, replay, refresh } =
     useEvents({
@@ -45,8 +101,8 @@ export default function App() {
       autoRefresh: mode === "live" && autoRefresh,
     });
 
-  const { metrics, loading: metricsLoading } = useMetrics(mode === "live");
-  const { data: chartData, loading: chartLoading } = useCharts(chartWindow);
+  const { metrics, loading: metricsLoading } = useMetrics(mode === "live" && autoRefresh);
+  const { data: chartData, loading: chartLoading } = useCharts(chartWindow, mode === "live" && autoRefresh);
 
   useEffect(() => {
     if (!loading) setLastRefreshed(new Date());
@@ -76,6 +132,7 @@ export default function App() {
               <Logo />
               <ModeToggle mode={mode} onChange={setMode} />
             </div>
+            <SignOut />
           </nav>
           <main style={{ padding: "24px", maxWidth: 1280, margin: "0 auto" }}>
             <ReplayMode
@@ -106,6 +163,7 @@ export default function App() {
           </div>
           <div style={{ display: "flex", alignItems: "center", gap: 16 }}>
             <TestEventsButton onDone={refresh} />
+            <SignOut />
           </div>
         </nav>
 
@@ -115,7 +173,7 @@ export default function App() {
               Event Stream
             </h1>
             <p style={{ fontSize: 14, color: "#8b949e" }}>
-              Real-time view of all ingested events. Auto-refreshes every 5s.
+              Events for the connected API key.
             </p>
           </div>
 
@@ -178,61 +236,6 @@ export default function App() {
 
         </main>
       </div>
-
-      {showStartupNotice && (
-        <div style={{
-          position: "fixed", inset: 0, zIndex: 100,
-          display: "flex", alignItems: "center", justifyContent: "center",
-          background: "rgba(0,0,0,0.55)", padding: 24,
-        }}>
-          <div style={{
-            width: "100%", maxWidth: 520, borderRadius: 16,
-            background: "#0d1117", border: "1px solid #30363d",
-            boxShadow: "0 18px 60px rgba(0,0,0,0.45)", padding: 24,
-          }}>
-            <div style={{ display: "flex", justifyContent: "space-between", gap: 16, marginBottom: 16 }}>
-              <div>
-                <h2 style={{ margin: 0, fontSize: 20, color: "#e1e4e8" }}>
-                  Backend Startup Notice
-                </h2>
-                <p style={{ margin: "8px 0 0", color: "#8b949e", fontSize: 13 }}>
-                  Please allow about 30 seconds for backend services to spin up after loading this page.
-                </p>
-              </div>
-              <button
-                onClick={() => setShowStartupNotice(false)}
-                style={{
-                  color: "#8b949e", background: "transparent", border: "none",
-                  cursor: "pointer", fontSize: 16, fontWeight: 700,
-                }}
-                aria-label="Close startup notice"
-              >
-                ×
-              </button>
-            </div>
-            <div style={{ color: "#c9d1d9", fontSize: 14, lineHeight: 1.7 }}>
-              <p>
-                The dashboard may take a short moment to connect while the backend and worker services initialize.
-              </p>
-              <p>
-                Note: the free plan limits usage and may impact startup times or request reliability.
-              </p>
-            </div>
-            <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 20 }}>
-              <button
-                onClick={() => setShowStartupNotice(false)}
-                style={{
-                  padding: "10px 16px", borderRadius: 8,
-                  background: "#238636", color: "#f0f6fc", border: "none",
-                  cursor: "pointer", fontWeight: 600,
-                }}
-              >
-                Got it
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
 
       <EventDetail
         event={selectedEvent}

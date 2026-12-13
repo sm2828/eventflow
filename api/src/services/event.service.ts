@@ -15,13 +15,22 @@ import { AppError } from "../middleware/errorHandler";
 const logger = createLogger("event-service");
 const MAX_PAYLOAD_SIZE_BYTES = 512 * 1024;
 
+// Project public fields at the database boundary, including nested attempt logs.
+const publicEvent = {
+  id: true, type: true, source: true, payload: true, status: true, attempts: true,
+  jobId: true, queuedAt: true, processingStartedAt: true, processedAt: true,
+  errorMessage: true, replayOf: true, replayCount: true, createdAt: true, updatedAt: true,
+} satisfies Prisma.EventSelect;
+
 export class EventService {
+  constructor(private readonly apiKeyId: string) {
+    // Prisma treats undefined as an omitted filter. Never run an unscoped query.
+    if (!apiKeyId) throw new AppError(401, "Authentication required.");
+  }
+
   // ── Create ──────────────────────────────────────────────────────────────────
 
-  async create(
-    dto: CreateEventDTO,
-    apiKey?: string
-  ): Promise<{ id: string; jobId: string }> {
+  async create(dto: CreateEventDTO): Promise<{ id: string; jobId: string }> {
     const payloadStr = JSON.stringify(dto.payload);
     if (Buffer.byteLength(payloadStr, "utf8") > MAX_PAYLOAD_SIZE_BYTES) {
       throw new AppError(413, "Payload too large. Maximum size is 512KB.", "PAYLOAD_TOO_LARGE");
@@ -34,7 +43,7 @@ export class EventService {
         source: dto.source ?? "api",
         payload: dto.payload as Prisma.InputJsonValue,
         status: EventStatus.QUEUED,
-        apiKeyId: apiKey,
+        apiKeyId: this.apiKeyId,
         queuedAt: now,
       },
     });
@@ -52,7 +61,7 @@ export class EventService {
     });
 
     await prisma.event.update({
-      where: { id: event.id },
+      where: { id: event.id, apiKeyId: this.apiKeyId },
       data: { jobId: job.id },
     });
 
@@ -64,10 +73,19 @@ export class EventService {
 
   async getById(id: string) {
     const event = await prisma.event.findUnique({
-      where: { id },
-      include: { logs: { orderBy: { createdAt: "asc" } } },
+      where: { id, apiKeyId: this.apiKeyId },
+      select: {
+        ...publicEvent,
+        logs: {
+          orderBy: { createdAt: "asc" },
+          select: {
+            id: true, eventId: true, attempt: true, status: true,
+            message: true, durationMs: true, createdAt: true,
+          },
+        },
+      },
     });
-    if (!event) throw new AppError(404, `Event not found: ${id}`, "EVENT_NOT_FOUND");
+    if (!event) throw new AppError(404, "Event not found.", "EVENT_NOT_FOUND");
     return event;
   }
 
@@ -82,6 +100,7 @@ export class EventService {
     const skip = (page - 1) * pageSize;
 
     const where = {
+      apiKeyId: this.apiKeyId,
       ...(opts.status ? { status: opts.status as EventStatus } : {}),
       ...(opts.type ? { type: opts.type } : {}),
     };
@@ -89,6 +108,7 @@ export class EventService {
     const [data, total] = await Promise.all([
       prisma.event.findMany({
         where,
+        select: publicEvent,
         orderBy: { createdAt: "desc" },
         take: pageSize,
         skip,
@@ -96,12 +116,16 @@ export class EventService {
       prisma.event.count({ where }),
     ]);
 
-    return { data: data as any, total, page, pageSize };
+    return {
+      data: data.map(row => ({ ...row, payload: row.payload as Record<string, unknown> })),
+      total, page, pageSize,
+    };
   }
 
   async getMetrics(): Promise<MetricsResponse> {
     const counts = await prisma.event.groupBy({
       by: ["status"],
+      where: { apiKeyId: this.apiKeyId },
       _count: { id: true },
     });
 
@@ -114,7 +138,7 @@ export class EventService {
 
     const success = statusMap[EventStatus.SUCCESS] ?? 0;
     const failed = statusMap[EventStatus.FAILED] ?? 0;
-    const finished = success + failed;
+    const finished = success + failed + (statusMap[EventStatus.DEAD_LETTERED] ?? 0);
 
     return {
       total,
@@ -133,7 +157,7 @@ export class EventService {
     const since = new Date(Date.now() - windowMinutes * 60 * 1000);
 
     const events = await prisma.event.findMany({
-      where: { createdAt: { gte: since } },
+      where: { apiKeyId: this.apiKeyId, createdAt: { gte: since } },
       select: { createdAt: true, status: true },
       orderBy: { createdAt: "asc" },
     });
@@ -171,15 +195,19 @@ export class EventService {
     }
 
     const now = new Date();
-    await prisma.event.update({
-      where: { id },
+    const claimed = await prisma.event.updateMany({
+      where: { id, apiKeyId: this.apiKeyId, status: event.status, updatedAt: event.updatedAt },
       data: {
         status: EventStatus.QUEUED,
+        processedAt: null,
+        processingStartedAt: null,
         errorMessage: null,
         errorStack: null,
         queuedAt: now,
       },
     });
+
+    if (!claimed.count) throw new AppError(409, "This event has already changed.");
 
     const jobData: EventJobData = {
       eventId: event.id,
@@ -196,13 +224,13 @@ export class EventService {
 
   // ── Replay (creates a NEW event record linked to the original) ────────────
 
-  async replay(id: string, apiKey?: string): Promise<{ id: string; jobId: string }> {
+  async replay(id: string): Promise<{ id: string; jobId: string }> {
     const original = await this.getById(id);
 
     const now = new Date();
     // Increment replay count on the original
     await prisma.event.update({
-      where: { id },
+      where: { id, apiKeyId: this.apiKeyId },
       data: { replayCount: { increment: 1 } },
     });
 
@@ -213,7 +241,7 @@ export class EventService {
         source: "replay",
         payload: original.payload as Prisma.InputJsonValue,
         status: EventStatus.QUEUED,
-        apiKeyId: apiKey,
+        apiKeyId: this.apiKeyId,
         replayOf: original.id,
         queuedAt: now,
       },
@@ -232,7 +260,7 @@ export class EventService {
     const job = await eventQueue.add(`replay:${replayEvent.type}`, jobData);
 
     await prisma.event.update({
-      where: { id: replayEvent.id },
+      where: { id: replayEvent.id, apiKeyId: this.apiKeyId },
       data: { jobId: job.id },
     });
 
@@ -320,14 +348,14 @@ export class EventService {
 
   async getReplayChain(id: string) {
     const [original, replays] = await Promise.all([
-      prisma.event.findUnique({ where: { id } }),
+      prisma.event.findUnique({ where: { id, apiKeyId: this.apiKeyId }, select: publicEvent }),
       prisma.event.findMany({
-        where: { replayOf: id },
+        where: { replayOf: id, apiKeyId: this.apiKeyId },
+        select: publicEvent,
         orderBy: { createdAt: "asc" },
       }),
     ]);
+    if (!original) throw new AppError(404, "Event not found.", "EVENT_NOT_FOUND");
     return { original, replays };
   }
 }
-
-export const eventService = new EventService();

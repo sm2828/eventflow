@@ -3,9 +3,9 @@
 A production-style event ingestion and processing pipeline. Events come in through an authenticated REST API, get queued in Redis via BullMQ, are processed by workers with retry/backoff logic, and results are persisted to PostgreSQL. A React dashboard shows live event status.
 
 ```
-POST /events  →  Redis Queue  →  Worker  →  PostgreSQL
-                                    ↓
-                              Dashboard polls /events
+POST /events  →  PostgreSQL  →  Redis Queue  →  Worker  →  PostgreSQL
+                                                                ↓
+                                                Dashboard polls /events
 ```
 
 ---
@@ -41,8 +41,8 @@ eventflow/
 |-----------|------|--------------------------------------|
 | API       | 3000 | Event ingestion + REST API           |
 | Dashboard | 5173 | React UI (served via nginx in prod)  |
-| PostgreSQL| 5432 | Event storage                        |
-| Redis     | 6379 | Job queue (BullMQ)                   |
+| PostgreSQL| internal | Event storage                        |
+| Redis     | internal | Job queue (BullMQ)                   |
 | Worker    | —    | Background job processor             |
 
 ---
@@ -52,17 +52,21 @@ eventflow/
 ### Prerequisites
 
 - Docker + Docker Compose
+- `openssl` and a POSIX shell for local secret generation
 - `make` (optional but convenient)
 - `curl` or any HTTP client for testing
 
-### 1 — Clone and configure
+### 1 — Configure a fresh installation
+
+**Upgrading an existing database?** Follow the [upgrade guide](SETUP.md#upgrading-an-existing-database) first. Previously deployed credentials must be rotated.
+
+From the project root, generate a private, git-ignored `.env` file.
 
 ```bash
-git clone <repo>
-cd eventflow
-cp .env.example .env
-# Edit .env if needed (defaults work for local dev)
+sh scripts/init-env.sh
 ```
+
+The script preserves an existing file. The example file documents the variables and deliberately leaves secrets empty. Each API key owns a separate event stream.
 
 ### 2 — Start all services
 
@@ -88,9 +92,7 @@ curl http://localhost:3000/health
 ### 4 — Send your first event
 
 ```bash
-curl -X POST http://localhost:3000/events \
-  -H "Authorization: Bearer dev_key_123" \
-  -H "Content-Type: application/json" \
+sh scripts/local-api.sh /events \
   -d '{"type":"user.signup","payload":{"email":"test@example.com","userId":"usr_123"}}'
 ```
 
@@ -108,13 +110,13 @@ Response:
 
 → http://localhost:5173
 
-Events appear immediately and auto-refresh every 5 seconds.
+Enter the generated API key from `.env`. Refreshing the page signs you out. The dashboard polls every five seconds while live refresh is enabled.
 
 ### 6 — Seed sample data (optional)
 
 ```bash
 make seed
-# Or: docker compose exec api npx tsx ../prisma/seed.ts
+# Or: docker compose exec api api/node_modules/.bin/tsx prisma/seed.ts
 ```
 
 ### 7 — Send a batch of test events
@@ -128,8 +130,7 @@ make test-events
 ```bash
 make metrics
 # Or:
-curl http://localhost:3000/events/metrics \
-  -H "Authorization: Bearer dev_key_123"
+sh scripts/local-api.sh /events/metrics
 ```
 
 ### Useful commands
@@ -147,16 +148,14 @@ make down-v          # Stop services + delete volumes
 
 ## API Reference
 
-All routes require: `Authorization: Bearer <api-key>`
+Every `/events` route requires the `Authorization: Bearer <api-key>` header. The local helper reads the first key from `.env` and sends it in that header. Each API process allows 300 requests per minute per key by default. Health checks are public.
 
 ### POST /events
 
 Ingest a new event.
 
 ```bash
-curl -X POST http://localhost:3000/events \
-  -H "Authorization: Bearer dev_key_123" \
-  -H "Content-Type: application/json" \
+sh scripts/local-api.sh /events \
   -d '{
     "type": "order.created",
     "payload": {

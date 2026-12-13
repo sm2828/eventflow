@@ -194,17 +194,6 @@ export function EventDetail({ event, onClose, onRetry, onReplay }: Props) {
                 }}>
                   {event.errorMessage}
                 </div>
-                {event.errorStack && (
-                  <pre style={{
-                    marginTop: 8, fontSize: 10, color: "#8b949e",
-                    background: "#161b22", border: "1px solid #30363d",
-                    borderRadius: 6, padding: "10px 12px",
-                    overflowX: "auto", whiteSpace: "pre-wrap",
-                    wordBreak: "break-all", maxHeight: 180, overflow: "auto",
-                  }}>
-                    {event.errorStack}
-                  </pre>
-                )}
               </div>
             )}
 

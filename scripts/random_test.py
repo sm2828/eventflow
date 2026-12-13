@@ -1,9 +1,15 @@
 #!/usr/bin/env python3
 """Random 50-event stress test for EventFlow. Run via: make test-random"""
-import urllib.request, urllib.error, json, random, string, time
+import urllib.request, urllib.error, json, random, string, time, os
+from pathlib import Path
 
 API = "http://localhost:3000"
-KEYS = ["dev_key_123", "test_key_456"]
+configured = os.getenv("API_KEYS")
+if not configured and Path(".env").is_file():
+    configured = next((s[9:] for s in Path(".env").read_text().splitlines() if s.startswith("API_KEYS=")), "")
+KEYS = [key.strip() for key in (configured or "").split(",") if key.strip()]
+if not KEYS:
+    raise SystemExit("Configure API_KEYS before running test-random.")
 
 def rid(prefix, n=8):
     return prefix + "_" + "".join(random.choices(string.ascii_lowercase + string.digits, k=n))
@@ -57,7 +63,7 @@ def main():
                 d = json.loads(r.read())
                 results["sent"] += 1
                 results["by_type"][etype] = results["by_type"].get(etype, 0) + 1
-                print(f"  [{i:02d}] ✓  {etype:<32} id={d['id'][:8]}…  key={key[:8]}…")
+                print(f"  [{i:02d}] ✓  {etype:<32} id={d['id'][:8]}…")
         except urllib.error.HTTPError as e:
             results["failed"] += 1
             err = e.read().decode()

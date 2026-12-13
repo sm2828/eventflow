@@ -20,23 +20,10 @@ services:
       - key: REDIS_URL
         sync: false          # you paste this from Upstash
       - key: API_KEYS
-        value: dev_key_123,portfolio_demo_key
+        sync: false
       - key: CORS_ORIGINS
         sync: false          # you paste your Vercel dashboard URL here later
-
-  # ── Worker (Background Worker) ──────────────────────────────────────────────
-  - type: worker
-    name: eventflow-worker
-    runtime: docker
-    dockerfilePath: worker/Dockerfile
-    dockerContext: .
-    plan: free
-    envVars:
-      - key: NODE_ENV
-        value: production
-      - key: DATABASE_URL
-        sync: false
-      - key: REDIS_URL
-        sync: false
+      - key: INLINE_WORKER
+        value: "true"
       - key: WORKER_CONCURRENCY
-        value: 2
+        value: "2"

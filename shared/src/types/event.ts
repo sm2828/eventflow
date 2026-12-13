@@ -13,7 +13,6 @@ export interface EventRecord {
   source: string;
   payload: Record<string, unknown>;
   status: EventStatus;
-  apiKeyId?: string | null;
   attempts: number;
   jobId?: string | null;
   // Lifecycle timestamps
@@ -22,7 +21,6 @@ export interface EventRecord {
   processedAt?: Date | null;
   // Errors
   errorMessage?: string | null;
-  errorStack?: string | null;
   // Replay
   replayOf?: string | null;
   replayCount: number;
@@ -36,7 +34,6 @@ export interface EventLog {
   attempt: number;
   status: EventStatus;
   message?: string | null;
-  errorStack?: string | null;
   durationMs?: number | null;
   createdAt: Date;
 }

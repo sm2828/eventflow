@@ -114,10 +114,9 @@ const PROCESSORS: Record<string, ProcessorFn> = {
 };
 
 export function getProcessor(eventType: string): ProcessorFn {
-  const processor = PROCESSORS[eventType];
-  if (!processor) {
+  if (!Object.hasOwn(PROCESSORS, eventType)) {
     logger.debug("No specific processor for type, using generic", { eventType });
     return genericProcessor;
   }
-  return processor;
+  return PROCESSORS[eventType];
 }

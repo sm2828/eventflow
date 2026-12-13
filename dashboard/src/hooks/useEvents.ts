@@ -2,7 +2,7 @@
 import { useState, useEffect, useCallback, useRef } from "react";
 import { api, Event, EventListResponse, Metrics, ChartData } from "../lib/api";
 
-const POLL_INTERVAL_MS = 1000;
+const POLL_INTERVAL_MS = 5000;
 
 interface UseEventsState {
   events: Event[];
@@ -127,7 +127,7 @@ export function useMetrics(autoRefresh = true) {
     if (!autoRefresh) return;
     const interval = setInterval(fetchMetrics, POLL_INTERVAL_MS);
     return () => clearInterval(interval);
-  }, [fetchMetrics]);
+  }, [fetchMetrics, autoRefresh]);
 
   return { metrics, loading, error, refresh: fetchMetrics };
 }

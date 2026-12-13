@@ -2,21 +2,40 @@
 // In dev: VITE_API_URL is empty, Vite proxy handles /api/* -> localhost:3000
 // In prod: VITE_API_URL = "https://your-api.onrender.com" (no trailing slash)
 const API_BASE = (import.meta.env.VITE_API_URL ?? "").replace(/\/$/, "");
-const API_KEY  = import.meta.env.VITE_API_KEY  || "dev_key_123";
+// A tab owns one in-memory session. Never persist the bearer token.
+let sessionKey: string | undefined;
 
-async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
+export async function connect(token: string): Promise<void> {
+  await request("/api/events/metrics", {}, token);
+  sessionKey = token;
+}
+
+export function signOut() {
+  sessionKey = undefined;
+  window.location.reload();
+}
+
+async function request<T>(path: string, options: RequestInit = {}, token = sessionKey): Promise<T> {
   // path is always like "/api/events" — strip /api prefix when calling a remote API_BASE
   const url = API_BASE
     ? `${API_BASE}${path.replace(/^\/api/, "")}`
     : path; // dev: Vite proxy handles /api prefix
-  const res = await fetch(url, {
+  if (!token) throw new Error("Sign in to view events.");
+  const target = new URL(url, window.location.origin);
+  if (target.protocol !== "https:" && !["localhost", "127.0.0.1", "[::1]"].includes(target.hostname)) {
+    throw new Error("Use an HTTPS API URL outside local development.");
+  }
+  const res = await fetch(target, {
+    redirect: "error",
+    cache: "no-store",
     ...options,
     headers: {
       "Content-Type": "application/json",
-      Authorization: `Bearer ${API_KEY}`,
+      Authorization: `Bearer ${token}`,
       ...options.headers,
     },
   });
+  if (res.status === 401 && sessionKey) signOut();
   if (!res.ok) {
     const err = await res.json().catch(() => ({ message: res.statusText }));
     throw new Error(err.message || `HTTP ${res.status}`);
@@ -30,7 +49,6 @@ export interface EventLog {
   attempt: number;
   status: string;
   message: string | null;
-  errorStack: string | null;
   durationMs: number | null;
   createdAt: string;
 }
@@ -47,7 +65,6 @@ export interface Event {
   processingStartedAt: string | null;
   processedAt: string | null;
   errorMessage: string | null;
-  errorStack: string | null;
   replayOf: string | null;
   replayCount: number;
   createdAt: string;

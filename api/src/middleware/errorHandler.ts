@@ -28,7 +28,7 @@ export function errorHandler(
     res.status(400).json({
       error: "Validation Error",
       message: "Invalid request payload",
-      details: err.errors.map((e) => ({
+      details: err.issues.map((e) => ({
         field: e.path.join("."),
         message: e.message,
       })),
@@ -45,19 +45,21 @@ export function errorHandler(
     return;
   }
 
+  // Body parser errors may contain fragments of the original request.
+  const parserError = err as Error & { type?: string; status?: number };
+  if (parserError.type && parserError.status && [400, 413, 415].includes(parserError.status)) {
+    res.status(parserError.status).json({ error: "Invalid request body" });
+    return;
+  }
+
   // Unexpected errors
   logger.error("Unhandled error", {
-    error: err.message,
-    stack: err.stack,
-    path: req.path,
+    error: err.name,
     method: req.method,
   });
 
   res.status(500).json({
     error: "Internal Server Error",
-    message:
-      process.env.NODE_ENV === "production"
-        ? "An unexpected error occurred."
-        : err.message,
+    message: "An unexpected error occurred.",
   });
 }

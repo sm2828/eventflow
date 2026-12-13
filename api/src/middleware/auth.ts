@@ -1,57 +1,33 @@
-// api/src/middleware/auth.ts
 import { Request, Response, NextFunction } from "express";
 import { config } from "../config";
-import { createLogger } from "../../../shared/src/utils/logger";
+import { apiKeyId, tokenPattern } from "../../../shared/src/utils/apiKey";
 
-const logger = createLogger("auth");
+// The map is bounded by the number of configured keys, even under invalid traffic.
+const windows = new Map<string, { expires: number; count: number }>();
 
-export interface AuthenticatedRequest extends Request {
-  apiKey?: string;
-}
+export function authenticate(req: Request, res: Response, next: NextFunction): void {
+  res.set("Cache-Control", "no-store");
+  const token = /^Bearer ([^\s]+)$/i.exec(req.headers.authorization ?? "")?.[1];
+  const owner = token && tokenPattern.test(token) ? apiKeyId(token) : undefined;
 
-export function authenticate(
-  req: AuthenticatedRequest,
-  res: Response,
-  next: NextFunction
-): void {
-  const authHeader = req.headers.authorization;
-  const queryKey = req.query.api_key as string | undefined;
-
-  // Support both: Authorization: Bearer <key> and ?api_key=<key>
-  let apiKey: string | undefined;
-
-  if (authHeader) {
-    const parts = authHeader.split(" ");
-    if (parts.length === 2 && parts[0].toLowerCase() === "bearer") {
-      apiKey = parts[1];
-    } else {
-      // Also accept raw key in Authorization header (no Bearer prefix)
-      apiKey = authHeader;
-    }
-  } else if (queryKey) {
-    apiKey = queryKey;
-  }
-
-  if (!apiKey) {
-    res.status(401).json({
-      error: "Unauthorized",
-      message: "API key required. Provide via Authorization: Bearer <key> header.",
-    });
+  if (!owner || !config.auth.keyIds.has(owner)) {
+    res.set("WWW-Authenticate", "Bearer");
+    res.status(401).json({ error: "Unauthorized", message: "A valid bearer token is required." });
     return;
   }
 
-  if (!config.auth.apiKeys.has(apiKey)) {
-    logger.warn("Invalid API key attempt", {
-      ip: req.ip,
-      key: apiKey.substring(0, 6) + "...",
-    });
-    res.status(401).json({
-      error: "Unauthorized",
-      message: "Invalid API key.",
-    });
+  const now = Date.now();
+  let window = windows.get(owner);
+  if (!window || now >= window.expires) {
+    window = { expires: now + 60_000, count: 0 };
+    windows.set(owner, window);
+  }
+  if (++window.count > config.auth.requestsPerMinute) {
+    res.set("Retry-After", String(Math.ceil((window.expires - now) / 1000)));
+    res.status(429).json({ error: "Too Many Requests", message: "Request limit reached. Try again shortly." });
     return;
   }
 
-  req.apiKey = apiKey;
+  res.locals.apiKeyId = owner;
   next();
 }

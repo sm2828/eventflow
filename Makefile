@@ -1,9 +1,11 @@
-.PHONY: up down logs seed test-event test-events test-random health
+.PHONY: init-env up down logs seed test-event test-events test-random health
 
 # ── Infrastructure ────────────────────────────────────────────────────────────
 
-up:
-	cp -n .env.example .env 2>/dev/null || true
+init-env:
+	@sh scripts/init-env.sh
+
+up: init-env
 	docker compose up --build -d
 	@echo ""
 	@echo "  ✓ EventFlow is starting up"
@@ -35,13 +37,13 @@ restart-worker:
 # ── Database ──────────────────────────────────────────────────────────────────
 
 migrate:
-	docker compose exec api npx prisma migrate deploy
+	docker compose exec api node_modules/.bin/prisma migrate deploy
 
 seed:
-	docker compose exec api npx tsx prisma/seed.ts
+	docker compose exec api api/node_modules/.bin/tsx prisma/seed.ts
 
 studio:
-	cd api && npx prisma studio
+	npx prisma studio
 
 # ── Testing ───────────────────────────────────────────────────────────────────
 
@@ -49,35 +51,19 @@ health:
 	@curl -sf http://localhost:3000/health | python3 -m json.tool || echo "API not ready yet"
 
 test-event:
-	@curl -s -X POST http://localhost:3000/events \
-		-H "Authorization: Bearer dev_key_123" \
-		-H "Content-Type: application/json" \
-		-d '{"type":"user.signup","payload":{"email":"test@example.com","userId":"usr_abc123"}}' \
-		| python3 -m json.tool
+	@sh scripts/local-api.sh /events -d '{"type":"user.signup","payload":{"email":"test@example.com","userId":"usr_abc123"}}' | python3 -m json.tool
 
 test-events:
-	@for type in user.signup order.created payment.processed user.login order.shipped; do \
-		curl -s -X POST http://localhost:3000/events \
-			-H "Authorization: Bearer dev_key_123" \
-			-H "Content-Type: application/json" \
-			-d "{\"type\":\"$$type\",\"payload\":{\"testId\":\"$$RANDOM\"}}" > /dev/null; \
+	@set -e; for type in user.signup order.created payment.processed user.login order.shipped; do \
+		sh scripts/local-api.sh /events -d "{\"type\":\"$$type\",\"payload\":{\"email\":\"test@example.com\"}}" > /dev/null; \
 		echo "Sent: $$type"; \
 	done
-	@echo "\nDone. Check dashboard at http://localhost:5173"
 
 list-events:
-	@curl -s "http://localhost:3000/events?pageSize=5" \
-		-H "Authorization: Bearer dev_key_123" \
-		| python3 -m json.tool
+	@sh scripts/local-api.sh '/events?pageSize=5' | python3 -m json.tool
 
 metrics:
-	@curl -s "http://localhost:3000/events/metrics" \
-		-H "Authorization: Bearer dev_key_123" \
-		| python3 -m json.tool
-
-# ── Random 50-event stress test ───────────────────────────────────────────────
-# Fires 50 events with randomised types, realistic payloads, and alternating API keys.
-# Every run is different. Watch http://localhost:5173 while it runs.
+	@sh scripts/local-api.sh /events/metrics | python3 -m json.tool
 
 test-random:
 	@python3 scripts/random_test.py

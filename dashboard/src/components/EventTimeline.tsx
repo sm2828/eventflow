@@ -147,7 +147,7 @@ export function EventTimeline({ data, loading }: Props) {
             }}>
               <div style={{
                 display: "flex", justifyContent: "space-between",
-                marginBottom: log.errorStack ? 6 : 0,
+                marginBottom: 6,
               }}>
                 <span style={{ color: "#8b949e" }}>
                   Attempt {log.attempt}
@@ -167,20 +167,9 @@ export function EventTimeline({ data, loading }: Props) {
                 </span>
               </div>
               {log.message && (
-                <div style={{ color: "#e1e4e8", marginBottom: log.errorStack ? 6 : 0 }}>
+                <div style={{ color: "#e1e4e8", marginBottom: 6 }}>
                   {log.message}
                 </div>
-              )}
-              {log.errorStack && (
-                <pre style={{
-                  margin: 0, fontSize: 10, color: "#f85149",
-                  background: "rgba(248,81,73,0.06)",
-                  borderRadius: 4, padding: "6px 8px",
-                  overflowX: "auto", whiteSpace: "pre-wrap", wordBreak: "break-all",
-                  maxHeight: 120, overflow: "auto",
-                }}>
-                  {log.errorStack}
-                </pre>
               )}
             </div>
           ))}

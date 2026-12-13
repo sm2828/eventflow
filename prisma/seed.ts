@@ -1,6 +1,7 @@
 // prisma/seed.ts
 // Run with: npx ts-node prisma/seed.ts  (or tsx prisma/seed.ts)
 import { PrismaClient } from "@prisma/client";
+import { apiKeyId, tokenPattern } from "../shared/src/utils/apiKey";
 
 const prisma = new PrismaClient();
 
@@ -45,20 +46,9 @@ function randomPayload(type: string): Record<string, unknown> {
 async function main() {
   console.log("Seeding database...");
 
-  // Upsert API keys
-  await prisma.apiKey.upsert({
-    where: { key: "dev_key_123" },
-    update: {},
-    create: { key: "dev_key_123", name: "Development Key", rateLimit: 1000 },
-  });
-
-  await prisma.apiKey.upsert({
-    where: { key: "test_key_456" },
-    update: {},
-    create: { key: "test_key_456", name: "Test Key", rateLimit: 100 },
-  });
-
-  console.log("✓ API keys seeded");
+  const token = process.env.API_KEYS?.split(",")[0].trim();
+  if (!token || !tokenPattern.test(token)) throw new Error("Configure API_KEYS before seeding.");
+  const owner = apiKeyId(token);
 
   // Seed 50 sample events across various statuses
   const events = Array.from({ length: 50 }, (_, i) => {
@@ -69,6 +59,7 @@ async function main() {
     return {
       type,
       source: "seed",
+      apiKeyId: owner,
       payload: randomPayload(type),
       status,
       attempts: status === "DEAD_LETTERED" ? 3 : status === "FAILED" ? Math.ceil(Math.random() * 2) : 1,

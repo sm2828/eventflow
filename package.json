@@ -6,10 +6,13 @@
     "dev:api": "cd api && npm run dev",
     "dev:worker": "cd worker && npm run dev",
     "dev:dashboard": "cd dashboard && npm run dev",
-    "install:all": "npm install && cd api && npm install && cd ../worker && npm install && cd ../dashboard && npm install",
+    "install:all": "npm ci && npm run db:generate && npm --prefix api ci && npm --prefix worker ci && npm --prefix dashboard ci",
     "docker:up": "docker compose up --build",
     "docker:down": "docker compose down",
-    "seed": "cd api && npx tsx ../prisma/seed.ts"
+    "seed": "cd api && npx tsx ../prisma/seed.ts",
+    "db:generate": "prisma generate",
+    "db:migrate": "prisma migrate deploy",
+    "test": "npm --prefix api test"
   },
   "devDependencies": {
     "prisma": "^5.22.0"
