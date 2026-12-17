@@ -10,6 +10,17 @@ POST /events  →  PostgreSQL  →  Redis Queue  →  Worker  →  PostgreSQL
 
 ---
 
+## Try the dashboard without a backend
+
+With Node.js 22 and npm, run these commands from the project root.
+
+```bash
+npm --prefix dashboard ci
+npm run dev:dashboard
+```
+
+Open [Demo Mode](http://localhost:5173/?demo=true). Events are simulated in the browser and require no API key. Stop Vite with Ctrl+C to free port 5173 before starting Docker Compose.
+
 ## Architecture
 
 ```
@@ -35,12 +46,14 @@ eventflow/
 └── docker-compose.yml
 ```
 
-### Services
+Compose runs a separate worker. The [Render blueprint](render.yaml) runs the worker inside the API with `INLINE_WORKER=true`. See [deployment settings](SETUP.md#credentials-and-deployment) for keys, CORS and the dashboard API URL.
+
+### Local Compose services
 
 | Service   | Port | Description                          |
 |-----------|------|--------------------------------------|
 | API       | 3000 | Event ingestion + REST API           |
-| Dashboard | 5173 | React UI (served via nginx in prod)  |
+| Dashboard | 5173 | nginx serves React and proxies /api  |
 | PostgreSQL| internal | Event storage                        |
 | Redis     | internal | Job queue (BullMQ)                   |
 | Worker    | —    | Background job processor             |
@@ -53,7 +66,7 @@ eventflow/
 
 - Docker + Docker Compose
 - `openssl` and a POSIX shell for local secret generation
-- `make` (optional but convenient)
+- Optional Make shortcuts use `make`. Install Python 3 for JSON formatting in `make up`, `health`, `test-event`, `list-events` and `metrics`.
 - `curl` or any HTTP client for testing
 
 ### 1 — Configure a fresh installation
@@ -78,15 +91,13 @@ make up
 docker compose up --build -d
 ```
 
-This starts: PostgreSQL, Redis, API, Worker, and Dashboard.
+Choose one command above. The API runs Prisma migrations before listening. If the first health check fails, retry while services start or inspect `docker compose logs api`.
 
-Wait ~15 seconds for PostgreSQL to initialize and Prisma migrations to run.
-
-### 3 — Verify everything is healthy
+### 3 — Check the API, PostgreSQL and Redis
 
 ```bash
 curl http://localhost:3000/health
-# {"status":"ok","checks":{"database":"ok","redis":"ok"}}
+# {"status":"ok","timestamp":"2026-01-01T00:00:00.000Z","checks":{"database":"ok","redis":"ok"}}
 ```
 
 ### 4 — Send your first event
@@ -106,11 +117,17 @@ Response:
 }
 ```
 
+HTTP 202 confirms queueing. To verify the worker, replace `EVENT_ID` with the returned `id` and look for `SUCCESS`. If it stays `QUEUED`, check `docker compose logs worker`.
+
+```bash
+sh scripts/local-api.sh /events/EVENT_ID
+```
+
 ### 5 — Open the dashboard
 
 → http://localhost:5173
 
-Enter the generated API key from `.env`. Refreshing the page signs you out. The dashboard polls every five seconds while live refresh is enabled.
+Enter the first key from `API_KEYS` in `.env`. Reloading signs you out. With live refresh enabled, events and metrics refresh every 5 seconds and charts every 30 seconds.
 
 ### 6 — Seed sample data (optional)
 
@@ -118,6 +135,8 @@ Enter the generated API key from `.env`. Refreshing the page signs you out. The 
 make seed
 # Or: docker compose exec api api/node_modules/.bin/tsx prisma/seed.ts
 ```
+
+Seeding adds sample records directly to PostgreSQL for the first key. Use the next step to exercise the queue and worker.
 
 ### 7 — Send a batch of test events
 
@@ -148,11 +167,11 @@ make down-v          # Stop services + delete volumes
 
 ## API Reference
 
-Every `/events` route requires the `Authorization: Bearer <api-key>` header. The local helper reads the first key from `.env` and sends it in that header. Each API process allows 300 requests per minute per key by default. Health checks are public.
+Every `/events` route requires the `Authorization: Bearer <api-key>` header. The local helper reads the first key from `API_KEYS` (exported environment first, then `.env`) and sends it in that header. Each API process allows 300 requests per minute per key by default. Health checks are public.
 
 ### POST /events
 
-Ingest a new event.
+Send an uncompressed JSON body up to 1 MiB with `Content-Type: application/json`.
 
 ```bash
 sh scripts/local-api.sh /events \
@@ -168,7 +187,7 @@ sh scripts/local-api.sh /events \
 
 **Validation rules:**
 - `type`: required, alphanumeric + `.` `_` `:` `-`, max 128 chars
-- `payload`: JSON object, max 512KB
+- `payload`: optional JSON object, defaults to `{}`, max 512 KiB when serialized as UTF-8
 - `source`: optional string, max 64 chars
 
 **Response 202:**
@@ -178,27 +197,24 @@ sh scripts/local-api.sh /events \
 
 ### GET /events
 
-List events with filtering and pagination.
+List events newest first. Defaults are `page=1` and `pageSize=20` (maximum 100). Filter by exact `type` or by `status` (`QUEUED`, `PROCESSING`, `SUCCESS`, `FAILED`, `DEAD_LETTERED`).
 
 ```
 GET /events?page=1&pageSize=20&status=FAILED&type=user.signup
 ```
 
-### GET /events/:id
+### Other endpoints
 
-Get a single event by ID.
-
-### POST /events/:id/retry
-
-Manually retry a `FAILED` or `DEAD_LETTERED` event.
-
-### GET /events/metrics
-
-Get aggregated counts by status + success rate.
-
-### GET /health
-
-Health check for DB and Redis.
+| Method and path | Result |
+|---|---|
+| `GET /events/:id` | Event details and attempt logs |
+| `GET /events/:id/timeline` | Processing stages and timestamps |
+| `POST /events/:id/retry` | Requeues the same event if it is `FAILED` or `DEAD_LETTERED` |
+| `POST /events/:id/replay` | Creates a new event with the original type and payload, linked by `replayOf` |
+| `GET /events/:id/replays` | The selected event and its direct replays |
+| `GET /events/metrics` | Counts by status and success percentage among successful, failed and dead-lettered events |
+| `GET /events/charts?window=60` | Event volume and failures by minute over the last 5–1,440 minutes (default 60) |
+| `GET /health` | HTTP 200 when PostgreSQL and Redis respond, 503 when degraded. Healthy results are cached for 30 seconds by default. |
 
 ---
 
@@ -208,14 +224,14 @@ Health check for DB and Redis.
 
 | Type                | Behaviour                                        |
 |---------------------|--------------------------------------------------|
-| `user.signup`       | Validates email, simulates welcome email         |
+| `user.signup`       | Requires a truthy email field, simulates welcome email         |
 | `order.created`     | Simulates inventory update + fulfillment trigger |
-| `payment.processed` | Simulates billing record update (5% failure rate)|
-| `*` (any other)     | Generic processor — logs + transforms payload    |
+| `payment.processed` | Simulates billing record update (5% failure chance per attempt)|
+| `*` (any other)     | Generic processor — returns payload key names    |
 
 ### Adding a new processor
 
-Edit `worker/src/processors/registry.ts`:
+Add the handler and its entry to the existing registry in `worker/src/processors/registry.ts`. For inline workers, also update `api/src/processors/registry.ts`.
 
 ```typescript
 const myProcessor: ProcessorFn = async (job) => {
@@ -252,3 +268,15 @@ Dead-lettered events can be manually retried from the dashboard or via API.
 
 ---
 
+
+## Run tests locally
+
+From the project root with Node.js 22 and npm, run both suites separately.
+
+```bash
+npm run install:all
+npm test
+npm --prefix dashboard test
+```
+
+The API suite uses a queue stub. Its ownership test runs only when `TEST_DATABASE_URL` points to a dedicated, migrated PostgreSQL test database.
